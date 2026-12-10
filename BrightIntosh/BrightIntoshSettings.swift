@@ -25,7 +25,32 @@ class BrightIntoshSettings {
     public var ignoreAppTransaction = false
     public private(set) var brightintoshActiveChangeReason: String?
     
+#if STORE
     public static let defaults = UserDefaults(suiteName: defaultsSuiteName)!
+#else
+    /// This build is not sandboxed and ships no widget extension, so it keeps its
+    /// settings in its own preferences domain instead of an app group.
+    public static let defaults = UserDefaults.standard
+
+    /// Defaults of this build. They match the settings carried over from the
+    /// brightness app it replaces.
+    public static func registerDefaults() {
+        defaults.register(defaults: [
+            "agreementAccepted": true,
+            "active": true,
+            "brightness": Float(1.0),
+            "batteryAutomation": true,
+            "batteryAutomationThreshold": 20,
+            "disableOnLowPowerMode": true,
+            "enableOnLaunch": true,
+            "eclipseActive": false,
+            "eclipseLevel": Float(0.5),
+            "showInDock": false,
+            "hideMenuBarItem": false,
+            "didMigrateToAppGroups": true,
+        ])
+    }
+#endif
     
     public static func getUserDefault<T>(key: String, defaultValue: T) -> T {
         if let value = defaults.object(forKey: key) as? T {
@@ -121,6 +146,42 @@ class BrightIntoshSettings {
         }
     }
     
+    /// Turn increased brightness off while macOS Low Power Mode is on.
+    public var disableOnLowPowerMode: Bool = BrightIntoshSettings.getUserDefault(key: "disableOnLowPowerMode", defaultValue: true) {
+        didSet {
+            BrightIntoshSettings.defaults.setValue(disableOnLowPowerMode, forKey: "disableOnLowPowerMode")
+            callListeners(setting: "disableOnLowPowerMode")
+        }
+    }
+
+    /// true: turn increased brightness on at every launch. false: start with it off.
+    public var enableOnLaunch: Bool = BrightIntoshSettings.getUserDefault(key: "enableOnLaunch", defaultValue: true) {
+        didSet {
+            BrightIntoshSettings.defaults.setValue(enableOnLaunch, forKey: "enableOnLaunch")
+            callListeners(setting: "enableOnLaunch")
+        }
+    }
+
+    /// Eclipse dims the screen below the normal minimum brightness.
+    public var eclipseActive: Bool = BrightIntoshSettings.getUserDefault(key: "eclipseActive", defaultValue: false) {
+        didSet {
+            BrightIntoshSettings.defaults.setValue(eclipseActive, forKey: "eclipseActive")
+            callListeners(setting: "eclipseActive")
+        }
+    }
+
+    /// How much Eclipse darkens the screen, from 0 (no change) to 0.9.
+    public var eclipseLevel: Float = BrightIntoshSettings.getUserDefault(key: "eclipseLevel", defaultValue: 0.5) {
+        didSet {
+            let clamped = min(max(eclipseLevel, 0), 0.9)
+            if eclipseLevel != clamped {
+                eclipseLevel = clamped
+            }
+            BrightIntoshSettings.defaults.setValue(eclipseLevel, forKey: "eclipseLevel")
+            callListeners(setting: "eclipseLevel")
+        }
+    }
+
     public var batteryAutomation: Bool = BrightIntoshSettings.getUserDefault(key: "batteryAutomation", defaultValue: false) {
         didSet {
             BrightIntoshSettings.defaults.setValue(batteryAutomation, forKey: "batteryAutomation")
@@ -212,7 +273,9 @@ class BrightIntoshSettings {
     var cliBrightnessObserver: NSKeyValueObservation?
 
     init() {
+#if STORE
         migrateUserDefaultsToAppGroups();
+#endif
         
         activeObserver = BrightIntoshSettings.defaults.observe(\.active, options: [.initial, .new], changeHandler: { (_, _) in
             Task { @MainActor in

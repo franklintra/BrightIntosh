@@ -19,10 +19,20 @@ struct BrightIntoshUrls {
 }
 
 extension KeyboardShortcuts.Name {
+#if STORE
     @MainActor static let toggleBrightIntosh = Self("toggleIncreasedBrightness", default: .init(carbonKeyCode: kVK_ANSI_B, carbonModifiers: (0 | optionKey | cmdKey)))
     @MainActor static let increaseBrightness = Self("increaseBrightness", default: .init(carbonKeyCode: kVK_ANSI_N, carbonModifiers: (0 | optionKey | cmdKey)))
     @MainActor static let decreaseBrightness = Self("decreaseBrightness", default: .init(carbonKeyCode: kVK_ANSI_M, carbonModifiers: (0 | optionKey | cmdKey)))
     @MainActor static let openSettings = Self("openSettings", default: .init(carbonKeyCode: kVK_ANSI_B, carbonModifiers: (0 | optionKey | cmdKey | shiftKey)))
+#else
+    // Control-Option-Command-V toggles the boost and Control-Option-Command-D
+    // toggles Eclipse. The other actions have no default shortcut.
+    @MainActor static let toggleBrightIntosh = Self("toggleIncreasedBrightness", default: .init(carbonKeyCode: kVK_ANSI_V, carbonModifiers: (0 | controlKey | optionKey | cmdKey)))
+    @MainActor static let toggleEclipse = Self("toggleEclipse", default: .init(carbonKeyCode: kVK_ANSI_D, carbonModifiers: (0 | controlKey | optionKey | cmdKey)))
+    @MainActor static let increaseBrightness = Self("increaseBrightness")
+    @MainActor static let decreaseBrightness = Self("decreaseBrightness")
+    @MainActor static let openSettings = Self("openSettings")
+#endif
 }
 
 let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)!
