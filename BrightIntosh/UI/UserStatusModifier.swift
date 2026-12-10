@@ -35,6 +35,7 @@ private struct UserStatusTaskModifier: ViewModifier {
     @State var unrestrictedUser = false
     @State var trial: TrialData? = nil
     
+#if STORE
     @ObservedObject var entitlementHandler = EntitlementHandler.shared
     
     func body(content: Content) -> some View {
@@ -53,6 +54,14 @@ private struct UserStatusTaskModifier: ViewModifier {
             .environment(\.isUnrestrictedUser, unrestrictedUser)
             .environment(\.trial, trial)
     }
+#else
+    // Free build: never touches StoreKit.
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isUnrestrictedUser, true)
+            .environment(\.trial, nil)
+    }
+#endif
 }
 
 

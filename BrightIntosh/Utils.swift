@@ -373,6 +373,7 @@ func generateReport(includeRunningApplications: Bool = true) async -> String {
         report += "Version: BrightIntosh v\(appVersion)\n"
     #endif
     report += "Model Identifier: \(getModelIdentifier() ?? "N/A")\n"
+#if STORE
     do {
         if let sharedAppTransaction = try await (withTimeout(seconds: timeoutSeconds) {
             try await getAppTransaction()
@@ -416,6 +417,9 @@ func generateReport(includeRunningApplications: Bool = true) async -> String {
         report += "Error: Trial Data could not be fetched \(error.localizedDescription)\n"
     }
     
+#else
+    _ = timeoutSeconds
+#endif
     let incompatibleApps = await MainActor.run {
         runningIncompatibleApps()
     }

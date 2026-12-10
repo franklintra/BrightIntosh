@@ -274,9 +274,9 @@ private final class BrightnessFailurePromptCoordinator {
         let response = await presentForegroundAlert(
             style: .warning,
             title: String(localized: "Sorry, BrightIntosh could not reliably increase brightness on this Mac"),
-            message: String(localized: "Please share anonymous diagnostics so we can look into this brightness issue. The report only includes BrightIntosh data and your running processes, and we'll only use it to investigate this problem."),
+            message: String(localized: "You can copy a diagnostics report to the clipboard. Nothing is sent anywhere."),
             buttonTitles: [
-                String(localized: "Send Anonymous Diagnostics"),
+                String(localized: "Copy Diagnostics"),
                 String(localized: "Not Now"),
             ]
         )
@@ -284,12 +284,8 @@ private final class BrightnessFailurePromptCoordinator {
         guard response == .alertFirstButtonReturn else { return }
         updateSupportReportReason()
         let report = await generateReport(includeRunningApplications: true)
-        do {
-            try await sendDiagnosticsReport(report)
-        } catch {
-            copyDiagnosticsToClipboard(report)
-            await showDiagnosticsSendFailedAlert()
-        }
+        // This build makes no network calls: the report stays on the Mac.
+        copyDiagnosticsToClipboard(report)
     }
 
     private func appendActiveReason(_ reason: String) {
@@ -366,43 +362,9 @@ func scheduleBrightnessFailurePrompt(reason: String, while isStillFailing: @esca
 }
 
 @MainActor
-private func sendDiagnosticsReport(_ report: String) async throws {
-    var request = URLRequest(url: BrightIntoshUrls.report)
-    request.httpMethod = "POST"
-    request.timeoutInterval = 15
-    request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-    
-    var components = URLComponents()
-    components.queryItems = [
-        URLQueryItem(name: "app_version", value: appVersion),
-        URLQueryItem(name: "model_identifier", value: getModelIdentifier() ?? "N/A"),
-        URLQueryItem(name: "os_version", value: ProcessInfo.processInfo.operatingSystemVersionString),
-        URLQueryItem(name: "report", value: report),
-    ]
-    request.httpBody = components.percentEncodedQuery?.data(using: .utf8)
-    
-    let (_, response) = try await URLSession.shared.data(for: request)
-    guard let httpResponse = response as? HTTPURLResponse else {
-        throw DiagnosticsSendError.invalidResponse
-    }
-    guard (200..<300).contains(httpResponse.statusCode) else {
-        throw DiagnosticsSendError.rejected(httpResponse.statusCode)
-    }
-}
-
-@MainActor
 private func copyDiagnosticsToClipboard(_ report: String) {
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     pasteboard.setString(report, forType: .string)
 }
 
-@MainActor
-private func showDiagnosticsSendFailedAlert() async {
-    _ = await presentForegroundAlert(
-        style: .warning,
-        title: String(localized: "Diagnostics could not be sent"),
-        message: String(localized: "The report was copied to your clipboard instead. Please include it in your support message so the brightness issue can be investigated."),
-        buttonTitles: [String(localized: "OK")]
-    )
-}
