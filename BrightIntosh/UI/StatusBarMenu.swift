@@ -16,6 +16,7 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
     private var settingsWindowController: SettingsWindowController
     
     @objc private var toggleBrightIntosh: () -> ()
+    private var toggleEclipse: () -> ()
     
     private var statusItem: NSStatusItem?
     
@@ -34,6 +35,7 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
     private var titleItem: NSMenuItem!
     private var toggleTimerItem: NSMenuItem!
     private var toggleIncreasedBrightnessItem: NSMenuItem!
+    private var toggleEclipseItem: NSMenuItem!
     private var brightnessTitleItem: NSMenuItem!
     private var brightnessSliderItem: NSMenuItem!
     private var brightnessSlider: NSSlider!
@@ -55,8 +57,9 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
     private let titleString = "BrightIntosh (v\(appVersion))"
 #endif
     
-    init(automationManager: AutomationManager, settingsWindowController: SettingsWindowController, toggleBrightIntosh: @escaping () -> ()) {
+    init(automationManager: AutomationManager, settingsWindowController: SettingsWindowController, toggleBrightIntosh: @escaping () -> (), toggleEclipse: @escaping () -> () = {}) {
         self.toggleBrightIntosh = toggleBrightIntosh
+        self.toggleEclipse = toggleEclipse
 
         self.automationManager = automationManager
         self.settingsWindowController = settingsWindowController
@@ -107,6 +110,7 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
         let quitItem = NSMenuItem(title: String(localized: "Quit"), action: #selector(exitBrightIntosh), keyEquivalent: "")
         quitItem.target = self
         
+#if STORE
         menu.addItem(titleItem)
         menu.addItem(toggleIncreasedBrightnessItem)
         if BrightIntoshSettings.shared.brightintoshActive {
@@ -120,6 +124,28 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
         menu.addItem(helpItem)
         menu.addItem(aboutUsItem)
         menu.addItem(quitItem)
+#else
+        // Compact menu: boost and Eclipse toggles with their shortcuts, then
+        // Settings and Quit. No links, no store items.
+        menu.minimumWidth = 220
+        toggleEclipseItem = NSMenuItem(title: "", action: #selector(callToggleEclipse), keyEquivalent: "")
+        toggleEclipseItem.setShortcut(for: .toggleEclipse)
+        toggleEclipseItem.target = self
+        settingsItem.title = String(localized: "Settings…")
+        settingsItem.image = nil
+        settingsItem.keyEquivalent = ","
+        settingsItem.keyEquivalentModifierMask = [.command]
+        quitItem.keyEquivalent = "q"
+        quitItem.keyEquivalentModifierMask = [.command]
+        menu.addItem(toggleIncreasedBrightnessItem)
+        menu.addItem(toggleEclipseItem)
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(settingsItem)
+        menu.addItem(quitItem)
+        BrightIntoshSettings.shared.addListener(setting: "eclipseActive") {
+            self.updateMenu()
+        }
+#endif
         
         unsupportedDeviceItem = NSMenuItem(title: String(localized: "This device is incompatible"), action: nil, keyEquivalent: "")
         unsupportedDeviceItem.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: String(localized: "This device is incompatible"))
@@ -129,13 +155,14 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
         trialExpiredItem.target = self
         trialExpiredItem.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: String(localized: "Your trial has expired"))
         trialExpiredItem.isHidden = true
-        menu.addItem(trialExpiredItem)
-        
         trialRemainingItem = NSMenuItem(title: "", action: #selector(openStore), keyEquivalent: "")
         trialRemainingItem.target = self
         trialRemainingItem.image = NSImage(systemSymbolName: "clock", accessibilityDescription: String(localized: "Free Trial"))
         trialRemainingItem.isHidden = true
+#if STORE
+        menu.addItem(trialExpiredItem)
         menu.addItem(trialRemainingItem)
+#endif
         
         if !BrightIntoshSettings.shared.hideMenuBarItem {
             createStatusBarItem()
@@ -333,7 +360,7 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
             return
         }
         
-        guard let titleIdx = menu.items.firstIndex(where: { $0 === titleItem }) else { return }
+        guard let titleIdx = menu.items.firstIndex(where: { $0 === infoAnchorItem }) else { return }
         
         let separator = NSMenuItem.separator()
         separator.tag = Self.hdrCooldownMenuSeparatorTag
@@ -347,6 +374,15 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
         )
         menu.insertItem(separator, at: titleIdx + 1)
         menu.insertItem(info, at: titleIdx + 2)
+    }
+    
+    /// Notices go right below this item.
+    private var infoAnchorItem: NSMenuItem? {
+#if STORE
+        return titleItem
+#else
+        return toggleEclipseItem
+#endif
     }
     
     private func incompatibleAppsTitle(_ apps: [IncompatibleRunningApp]) -> String {
@@ -372,7 +408,7 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
             return
         }
         
-        guard let titleIdx = menu.items.firstIndex(where: { $0 === titleItem }) else { return }
+        guard let titleIdx = menu.items.firstIndex(where: { $0 === infoAnchorItem }) else { return }
         
         let separator = NSMenuItem.separator()
         separator.tag = Self.incompatibleAppsMenuSeparatorTag
@@ -465,12 +501,26 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
     func updateMenu() {
         guard let statusItem else { return }
         
+#if STORE
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: BrightIntoshSettings.shared.brightintoshActive ? "sun.max.circle.fill" : "sun.max.circle", accessibilityDescription: BrightIntoshSettings.shared.brightintoshActive ? "Increased brightness" : "Default brightness")
             button.toolTip = trialRemainingTitle().map { "\(titleString)\n\($0)" } ?? titleString
         }
         
         toggleIncreasedBrightnessItem.title = BrightIntoshSettings.shared.brightintoshActive ? String(localized: "Deactivate") : String(localized: "Activate")
+#else
+        let active = BrightIntoshSettings.shared.brightintoshActive
+        let eclipse = BrightIntoshSettings.shared.eclipseActive
+        if let button = statusItem.button {
+            let symbol = eclipse ? "sun.min.fill" : (active ? "sun.max.fill" : "sun.max")
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: active ? "Increased brightness" : "Default brightness")
+            image?.isTemplate = true
+            button.image = image
+            button.toolTip = nil
+        }
+        toggleIncreasedBrightnessItem.title = active ? String(localized: "Disable Boost") : String(localized: "Enable Boost")
+        toggleEclipseItem.title = eclipse ? String(localized: "Disable Eclipse") : String(localized: "Enable Eclipse")
+#endif
         toggleTimerItem.title = BrightIntoshSettings.shared.timerAutomation ? String(localized: "Disable after") : String(localized: "Enable Timer")
         updateTimerDurationSubmenu()
         if !BrightIntoshSettings.shared.timerAutomation {
@@ -481,7 +531,12 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
         reconcileIncompatibleAppsMenuItems()
         reconcileBrightnessSliderMenuItems()
         
-        if BrightIntoshSettings.shared.brightintoshActive {
+#if STORE
+        let showTimerItem = BrightIntoshSettings.shared.brightintoshActive
+#else
+        let showTimerItem = false
+#endif
+        if showTimerItem {
             if !menu.items.contains(toggleTimerItem) {
                 let afterToggle = (menu.items.firstIndex(where: { $0 === toggleIncreasedBrightnessItem }) ?? 0) + 1
                 menu.insertItem(toggleTimerItem!, at: afterToggle)
@@ -490,7 +545,9 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
             menu.removeItem(toggleTimerItem!)
         }
         
+#if STORE
         trialExpiredItem.isHidden = Authorizer.shared.isAllowed()
+#endif
         
         if let trialTitle = trialRemainingTitle() {
             trialRemainingItem.title = trialTitle
@@ -566,6 +623,10 @@ class StatusBarMenu : NSObject, NSMenuDelegate {
             return
         }
         toggleBrightIntosh()
+    }
+    
+    @objc func callToggleEclipse() {
+        toggleEclipse()
     }
     
     @objc func brightnessSliderMoved(slider: NSSlider) {

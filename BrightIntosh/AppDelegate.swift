@@ -8,10 +8,12 @@
 import Cocoa
 import KeyboardShortcuts
 import ServiceManagement
-import StoreKit
 import CoreSpotlight
 import SwiftUI
+#if STORE
+import StoreKit
 import WidgetKit
+#endif
 
 @MainActor
 class BrightIntoshAppDelegate: NSObject {
@@ -23,7 +25,16 @@ class BrightIntoshAppDelegate: NSObject {
     private var automationManager: AutomationManager?
     private var incompatibleAppsMonitor: IncompatibleAppsMonitor?
     private var hdrCooldownNoticeMonitor: HDRCooldownNoticeMonitor?
+    private var eclipseManager: EclipseManager?
     private var supportedDevice: Bool = false
+
+#if !STORE
+    override init() {
+        // Register defaults before anything reads BrightIntoshSettings.shared.
+        BrightIntoshSettings.registerDefaults()
+        super.init()
+    }
+#endif
 
     @objc func increaseBrightness() {
         adjustBrightness(by: 0.05)
@@ -45,6 +56,11 @@ class BrightIntoshAppDelegate: NSObject {
         KeyboardShortcuts.onKeyUp(for: .toggleBrightIntosh) {
             self.toggleBrightIntosh()
         }
+#if !STORE
+        KeyboardShortcuts.onKeyUp(for: .toggleEclipse) {
+            self.toggleEclipse()
+        }
+#endif
         KeyboardShortcuts.onKeyUp(for: .increaseBrightness) {
             self.increaseBrightness()
         }
@@ -63,6 +79,10 @@ class BrightIntoshAppDelegate: NSObject {
             }
             
             let active = !BrightIntoshSettings.shared.brightintoshActive
+            // Boost and Eclipse pull in opposite directions: one turns the other off.
+            if active && BrightIntoshSettings.shared.eclipseActive {
+                BrightIntoshSettings.shared.eclipseActive = false
+            }
             BrightIntoshSettings.shared.setBrightintoshActive(
                 active,
                 reason: active ? "enabled by user" : "disabled by user"
@@ -73,6 +93,14 @@ class BrightIntoshAppDelegate: NSObject {
         }
     }
     
+    @objc func toggleEclipse() {
+        let active = !BrightIntoshSettings.shared.eclipseActive
+        if active && BrightIntoshSettings.shared.brightintoshActive {
+            BrightIntoshSettings.shared.setBrightintoshActive(false, reason: "eclipse enabled by user")
+        }
+        BrightIntoshSettings.shared.eclipseActive = active
+    }
+
     func welcomeWindow() {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let controller = WelcomeWindowController(supportedDevice: supportedDevice)
@@ -146,24 +174,41 @@ extension BrightIntoshAppDelegate: NSApplicationDelegate {
             BrightIntoshSettings.shared.brightIntoshOnlyOnBuiltIn = false
         }
         
+#if !STORE
+        // Launch behaviour: turn the boost on at every launch, or start with it off.
+        // Low Power Mode and the battery threshold win over the launch setting.
+        var activeAtLaunch = BrightIntoshSettings.shared.enableOnLaunch
+        if activeAtLaunch && AutomationManager.lowPowerModeBlocksBrightness() {
+            activeAtLaunch = false
+        }
+        if activeAtLaunch, BrightIntoshSettings.shared.batteryAutomation, isPowerAdapterConnected() == false,
+           let capacity = getBatteryCapacity(), capacity <= BrightIntoshSettings.shared.batteryAutomationThreshold {
+            activeAtLaunch = false
+        }
+        if BrightIntoshSettings.shared.eclipseActive {
+            activeAtLaunch = false
+        }
+        BrightIntoshSettings.shared.setBrightintoshActive(activeAtLaunch, reason: "launch")
+#endif
         brightnessManager = BrightnessManager()
         SupportReportContext.brightnessManager = brightnessManager
         automationManager = AutomationManager()
         incompatibleAppsMonitor = IncompatibleAppsMonitor()
         hdrCooldownNoticeMonitor = HDRCooldownNoticeMonitor()
+        eclipseManager = EclipseManager()
         NotificationCenter.default.addObserver(forName: .brightIntoshShowPaywall, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.showSettingsWindow()
             }
         }
         
-        statusBarMenu = StatusBarMenu(automationManager: automationManager!, settingsWindowController: settingsWindowController, toggleBrightIntosh: toggleBrightIntosh)
+        statusBarMenu = StatusBarMenu(automationManager: automationManager!, settingsWindowController: settingsWindowController, toggleBrightIntosh: toggleBrightIntosh, toggleEclipse: toggleEclipse)
         
         // Register global hotkeys
         addKeyListeners()
         
         BrightIntoshSettings.shared.addListener(setting: "brightintoshActive") {
-#if swift(>=6.2)
+#if STORE && swift(>=6.2)
             if #available(macOS 26.0, *) {
                 ControlCenter.shared.reloadControls(ofKind: brightintoshActiveControlKind)
             }
@@ -187,9 +232,11 @@ extension BrightIntoshAppDelegate: NSApplicationDelegate {
             ReviewPrompter.recordUsage()
         }
         
+#if STORE
         Task {
             addSettingsToIndex()
         }
+#endif
         
         ProcessInfo.processInfo.disableSuddenTermination()
     }

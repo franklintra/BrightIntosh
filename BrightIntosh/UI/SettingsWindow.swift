@@ -723,6 +723,17 @@ struct SettingsView_Previews: PreviewProvider {
 }
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+#if !STORE
+    init() {
+        let settingsWindow = NSWindow(contentViewController: makePaneSettingsTabViewController())
+        settingsWindow.styleMask = [.titled, .closable]
+        settingsWindow.title = String(localized: "Settings")
+        settingsWindow.setFrameAutosaveName("PaneSettingsWindow")
+        settingsWindow.center()
+        super.init(window: settingsWindow)
+        settingsWindow.delegate = self
+    }
+#else
     init() {
 
         let settingsWindow = NSWindow(
@@ -741,6 +752,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: settingsWindow)
         settingsWindow.delegate = self
     }
+#endif
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
