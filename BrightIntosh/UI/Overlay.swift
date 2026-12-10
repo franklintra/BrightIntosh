@@ -53,7 +53,15 @@ class Overlay: MTKView, MTKViewDelegate {
         colorPixelFormat = .rgba16Float
         colorspace = colorSpace
         setClearColorValue(clearColorValue)
+#if STORE
         preferredFramesPerSecond = 5
+#else
+        // The trigger content never changes, so draw only on demand (open,
+        // screen change, new clear value) instead of 5 frames per second.
+        // This keeps the display link and the GPU idle while the boost is on.
+        isPaused = true
+        enableSetNeedsDisplay = false
+#endif
         
         if let layer = self.layer as? CAMetalLayer {
             layer.wantsExtendedDynamicRangeContent = true

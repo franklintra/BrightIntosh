@@ -6,14 +6,17 @@
 //
 
 import Foundation
+import IOKit.ps
 
 @MainActor
 class AutomationManager {
-    private let batteryCheckInterval = 10.0
-    private var batteryCheckTimer: Timer?
-    
-    private let powerAdapterCheckInterval = 2.0
-    private var powerAdapterCheckTimer: Timer?
+    // Battery and power adapter automations react to IOKit power source
+    // notifications instead of polling, so nothing runs while power is steady.
+    private var powerSourceRunLoopSource: CFRunLoopSource?
+    private var batteryAutomationRunning = false
+    private var powerAdapterAutomationRunning = false
+    private var lowPowerModeObserver: NSObjectProtocol?
+
     private var lastPowerAdapterPluggedInState: Bool?
     private var wasBrightnessPreUnplugActive = false
     
@@ -70,6 +73,20 @@ class AutomationManager {
             }
         }
         
+        lowPowerModeObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkLowPowerModeAutomation()
+            }
+        }
+
+        BrightIntoshSettings.shared.addListener(setting: "disableOnLowPowerMode") {
+            self.checkLowPowerModeAutomation()
+        }
+
         BrightIntoshSettings.shared.addListener(setting: "brightintoshActive") {
             if BrightIntoshSettings.shared.brightintoshActive && BrightIntoshSettings.shared.timerAutomation {
                 self.startTimerAutomation()
@@ -80,25 +97,58 @@ class AutomationManager {
         }
     }
     
+    /// True when Low Power Mode is on and the Low Power Mode automation is enabled.
+    static func lowPowerModeBlocksBrightness() -> Bool {
+        return BrightIntoshSettings.shared.disableOnLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    func checkLowPowerModeAutomation() {
+        guard Self.lowPowerModeBlocksBrightness(), BrightIntoshSettings.shared.brightintoshActive else { return }
+        print("Low Power Mode is on. Deactivating increased brightness.")
+        BrightIntoshSettings.shared.setBrightintoshActive(false, reason: "low power mode")
+        stopTimerAutomation()
+    }
+
+    private func updatePowerSourceNotifications() {
+        let needed = batteryAutomationRunning || powerAdapterAutomationRunning
+        if needed, powerSourceRunLoopSource == nil {
+            let context = Unmanaged.passUnretained(self).toOpaque()
+            guard let source = IOPSNotificationCreateRunLoopSource({ context in
+                guard let context else { return }
+                let manager = Unmanaged<AutomationManager>.fromOpaque(context).takeUnretainedValue()
+                MainActor.assumeIsolated {
+                    manager.powerSourceChanged()
+                }
+            }, context)?.takeRetainedValue() else { return }
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            powerSourceRunLoopSource = source
+        } else if !needed, let source = powerSourceRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            powerSourceRunLoopSource = nil
+        }
+    }
+
+    private func powerSourceChanged() {
+        if batteryAutomationRunning {
+            checkBatteryAutomation()
+        } else if powerAdapterAutomationRunning {
+            checkPowerAdapterAutomation()
+        }
+    }
+
     func startBatteryAutomation() {
-        if batteryCheckTimer != nil {
+        if batteryAutomationRunning {
             return
         }
-        let batteryCheckDate = Date()
-        batteryCheckTimer = Timer(fire: batteryCheckDate, interval: batteryCheckInterval, repeats: true, block: {t in
-            Task { @MainActor in
-                self.checkBatteryAutomation()
-            }
-        })
-        RunLoop.main.add(batteryCheckTimer!, forMode: RunLoop.Mode.default)
+        batteryAutomationRunning = true
+        updatePowerSourceNotifications()
+        checkBatteryAutomation()
         print("Started battery automation")
     }
     
     func stopBatteryAutomation() {
-        if batteryCheckTimer != nil {
-            batteryCheckTimer?.invalidate()
-            batteryCheckTimer = nil
-        }
+        batteryAutomationRunning = false
+        updatePowerSourceNotifications()
     }
     
     func checkBatteryAutomation() {
@@ -163,28 +213,23 @@ class AutomationManager {
     }
     
     func startPowerAdapterAutomation() {
-        if powerAdapterCheckTimer != nil {
+        if powerAdapterAutomationRunning {
             return
         }
         lastPowerAdapterPluggedInState = nil
         wasBrightnessPreUnplugActive = false
         checkPowerAdapterAutomation()
-        let powerAdapterCheckDate = Date()
-        powerAdapterCheckTimer = Timer(fire: powerAdapterCheckDate, interval: powerAdapterCheckInterval, repeats: true, block: {t in
-            Task { @MainActor in
-                self.checkPowerAdapterAutomation()
-            }
-        })
-        RunLoop.main.add(powerAdapterCheckTimer!, forMode: RunLoop.Mode.common)
+        powerAdapterAutomationRunning = true
+        updatePowerSourceNotifications()
         print("Started power adapter automation")
     }
     
     func stopPowerAdapterAutomation() {
-        if powerAdapterCheckTimer != nil {
-            powerAdapterCheckTimer?.invalidate()
-            powerAdapterCheckTimer = nil
+        if powerAdapterAutomationRunning {
+            powerAdapterAutomationRunning = false
             lastPowerAdapterPluggedInState = nil
             wasBrightnessPreUnplugActive = false
+            updatePowerSourceNotifications()
         }
     }
     
