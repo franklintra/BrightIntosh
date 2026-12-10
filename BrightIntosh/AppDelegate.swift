@@ -189,6 +189,17 @@ extension BrightIntoshAppDelegate: NSApplicationDelegate {
             activeAtLaunch = false
         }
         BrightIntoshSettings.shared.setBrightintoshActive(activeAtLaunch, reason: "launch")
+
+        // Open at login by default, like the app this build replaces. Done once,
+        // so turning "Open at login" off in Settings stays off.
+        let loginItemKey = "loginItemRegisteredByDefault"
+        if !BrightIntoshSettings.defaults.bool(forKey: loginItemKey) {
+            BrightIntoshSettings.shared.launchAtLogin = true
+            if BrightIntoshSettings.shared.launchAtLoginStatus == .enabled
+                || BrightIntoshSettings.shared.launchAtLoginStatus == .requiresApproval {
+                BrightIntoshSettings.defaults.set(true, forKey: loginItemKey)
+            }
+        }
 #endif
         brightnessManager = BrightnessManager()
         SupportReportContext.brightnessManager = brightnessManager
